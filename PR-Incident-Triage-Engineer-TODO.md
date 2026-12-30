@@ -33,12 +33,12 @@ Phased TODO across the full Agent Development Lifecycle (**Build → Test → De
   - [x] `search_code(query: str, max_results: int = 10) -> str` (using `args_schema` Pydantic model with `ge=1, le=50`)
   - [x] `read_file_lines(path: str, start_line: int, end_line: int) -> str` (bounded line window to prevent context bloat!)
   - [x] `run_pytest(test_path: str = "") -> str` (returns truncated test output)
-- [ ] **Build write/action `@tool`s (gated later by middleware):**
-  - [ ] `propose_patch(path: str, diff: str) -> str` (writes a patch file or applies to a scratch branch)
-  - [ ] `draft_github_comment(issue_id: int, body: str) -> str`
-- [ ] **Assemble v1 agent (`agent.py`):**
-  - [ ] Wire `create_agent(model=..., tools=..., system_prompt=..., response_format=TriageReport, checkpointer=InMemorySaver())`
-  - [ ] Add a CLI entrypoint (`python -m triage_agent.cli`) that accepts `--thread-id` and supports multi-turn follow-up questions on the same incident
+- [x] **Build write/action `@tool`s (gated later by middleware):**
+  - [x] `propose_patch(path: str, diff: str) -> str` (writes a patch file or applies to a scratch branch)
+  - [x] `draft_github_comment(issue_id: int, body: str) -> str`
+- [x] **Assemble v1 agent (`agent.py`):**
+  - [x] Wire `create_agent(model=..., tools=..., system_prompt=..., response_format=TriageReport, checkpointer=InMemorySaver())`
+  - [x] Add a CLI entrypoint (`python -m triage_agent.cli`) that accepts `--thread-id` and supports multi-turn follow-up questions on the same incident
 - [ ] **Verify in LangSmith:** Run 2–3 manual bug reports and inspect the trace tree (tool calls, latency, token counts)
 
 ---

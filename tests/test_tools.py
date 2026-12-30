@@ -94,3 +94,42 @@ def test_run_pytest_ignores_outer_conftest(repo):
         assert "1 passed" in tools.run_pytest.invoke({"test_path": "test_ok.py"})
     finally:
         (repo.parent / "conftest.py").unlink()
+
+
+DIFF = "--- a/app/db.py\n+++ b/app/db.py\n@@ -1,1 +1,1 @@\n-line 1\n+line one\n"
+
+
+def test_propose_patch(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "OUTPUT_DIR", tmp_path / "out")
+    out = tools.propose_patch.invoke({"path": "app/db.py", "diff": DIFF})
+    assert "not applied" in out
+    assert (tmp_path / "out" / "patches" / "app__db.py.patch").read_text() == DIFF
+    assert (tmp_path / "app" / "db.py").read_text().startswith("line 1\n")  # untouched
+    assert "app__db.py.2.patch" in tools.propose_patch.invoke({"path": "app/db.py", "diff": DIFF})
+    assert "outside" in tools.propose_patch.invoke({"path": "../x", "diff": DIFF})
+    assert "outside" in tools.propose_patch.invoke(
+        {"path": "app/db.py", "diff": DIFF.replace("b/app/db.py", "b/../../etc/passwd")}
+    )
+    assert "secret" in tools.propose_patch.invoke({"path": ".env", "diff": DIFF})
+    env_diff = DIFF.replace("app/db.py", ".env")
+    assert "secret" in tools.propose_patch.invoke({"path": "app/db.py", "diff": env_diff})
+    assert "do not reference" in tools.propose_patch.invoke(
+        {"path": "app/db.py", "diff": DIFF.replace("app/db.py", "app/other.py")}
+    )
+    assert "directory" in tools.propose_patch.invoke({"path": "app", "diff": DIFF})
+    assert "Error" in tools.propose_patch.invoke({"path": "app/db.py", "diff": "nope"})
+
+
+def test_draft_github_comment(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "OUTPUT_DIR", tmp_path / "out")
+    out = tools.draft_github_comment.invoke({"issue_id": 7, "body": "hi"})
+    assert "not posted" in out and (tmp_path / "out" / "comments" / "issue_7.md").exists()
+    assert "issue_7.2.md" in tools.draft_github_comment.invoke({"issue_id": 7, "body": "hi"})
+    with pytest.raises(ValidationError):
+        tools.draft_github_comment.invoke({"issue_id": 0, "body": "hi"})
+    assert "Error" in tools.draft_github_comment.invoke({"issue_id": 1, "body": " "})
+
+
+def test_diff_paths_ignores_hunk_content():
+    diff = DIFF.replace("-line 1\n+line one\n", "--- sql comment\n+++ added\n")
+    assert tools._diff_paths(diff) == ["app/db.py", "app/db.py"]

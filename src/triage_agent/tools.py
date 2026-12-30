@@ -1,5 +1,6 @@
-"""Read-only investigation tools for the triage agent.
+"""Investigation (read-only) and review-artifact (write) tools for the triage agent.
 
+The write tools only save patch/comment drafts into ``OUTPUT_DIR``.
 All tools are confined to a single repository root (``REPO_ROOT``). Listing,
 search and file reading never write to disk, skip symlinks that escape the
 repo and skip secret-looking files. ``run_pytest`` executes the target repo's
@@ -237,4 +238,129 @@ def run_pytest(test_path: str = "") -> str:
     return f"exit_code={proc.returncode}\n{_truncate(output, MAX_PYTEST_CHARS)}"
 
 
-TOOLS = [list_repo_files, search_code, read_file_lines, run_pytest]
+READ_TOOLS = [list_repo_files, search_code, read_file_lines, run_pytest]
+
+# ---------------------------------------------------------------------------
+# Write/action tools. They never modify the target repo and never reach the
+# network: they only write artifacts into OUTPUT_DIR for a human to review.
+# Human-in-the-loop gating is added later by middleware.
+# ---------------------------------------------------------------------------
+
+OUTPUT_DIR = Path(
+    os.environ.get("TRIAGE_OUTPUT_DIR", Path(__file__).resolve().parents[2] / "triage_output")
+).resolve()
+MAX_DIFF_CHARS = 50_000
+MAX_COMMENT_CHARS = 65_000  # GitHub's comment limit is 65536
+
+
+def _diff_paths(diff: str) -> list[str]:
+    """Extract target paths from the file headers of a unified diff.
+
+    A header is a ``--- `` line, immediately followed by a ``+++ `` line and
+    then an ``@@`` hunk line. This avoids misreading removed/added content
+    lines such as ``-- comment`` (shown as ``--- comment``) inside a hunk.
+    """
+    lines = diff.splitlines()
+    paths: list[str] = []
+    for i in range(len(lines) - 2):
+        if (
+            lines[i].startswith("--- ")
+            and lines[i + 1].startswith("+++ ")
+            and lines[i + 2].startswith("@@")
+        ):
+            for raw in (lines[i], lines[i + 1]):
+                name = raw[4:].split("\t", 1)[0].strip()
+                if name == "/dev/null":
+                    continue
+                if name.startswith(("a/", "b/")):
+                    name = name[2:]
+                paths.append(name)
+    return paths
+
+
+def _write_unique(directory: Path, stem: str, suffix: str, text: str) -> Path:
+    """Write ``text`` to a new file, never overwriting (atomic ``x`` mode)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        out = directory / (f"{stem}{suffix}" if n == 1 else f"{stem}.{n}{suffix}")
+        try:
+            with out.open("x", encoding="utf-8") as fh:
+                fh.write(text if text.endswith("\n") else text + "\n")
+            return out
+        except FileExistsError:
+            n += 1
+
+
+@tool
+def propose_patch(path: str, diff: str) -> str:
+    """Save a proposed fix as a unified-diff patch file for human review.
+
+    Does NOT modify the repository; it only writes a ``.patch`` file.
+
+    Args:
+        path: Repo-relative path of the main file the patch changes.
+        diff: The patch in unified diff format (``--- a/<path>`` / ``+++ b/<path>``).
+
+    Returns:
+        The patch file location, or an error message.
+    """
+    try:
+        target = _resolve(path)
+    except ValueError as e:
+        return f"Error: {e}"
+    if target.is_dir():
+        return f"Error: '{path}' is a directory, not a file."
+    if _is_secret(target):
+        return f"Error: '{path}' looks like a secret file and cannot be patched."
+    if not diff.strip():
+        return "Error: diff is empty."
+    if len(diff) > MAX_DIFF_CHARS:
+        return f"Error: diff exceeds {MAX_DIFF_CHARS} characters."
+    if "@@" not in diff:
+        return "Error: diff must be in unified format with at least one '@@' hunk."
+    paths = _diff_paths(diff)
+    if not paths:
+        return "Error: diff has no '---'/'+++' file headers."
+    resolved: set[Path] = set()
+    for name in paths:
+        try:
+            p = _resolve(name)
+        except ValueError as e:
+            return f"Error: diff header path invalid: {e}"
+        if _is_secret(p):
+            return f"Error: diff touches secret file '{name}'."
+        resolved.add(p)
+    if target not in resolved:
+        return f"Error: diff headers do not reference '{path}'."
+    rel = target.relative_to(REPO_ROOT).as_posix()
+    out = _write_unique(OUTPUT_DIR / "patches", rel.replace("/", "__"), ".patch", diff)
+    return f"Patch for '{rel}' saved to {out} (not applied)."
+
+
+class DraftCommentInput(BaseModel):
+    issue_id: int = Field(ge=1, description="GitHub issue or PR number (positive integer).")
+    body: str = Field(description="Markdown comment text.")
+
+
+@tool(args_schema=DraftCommentInput)
+def draft_github_comment(issue_id: int, body: str) -> str:
+    """Save a draft GitHub issue comment for human review. Nothing is posted.
+
+    Args:
+        issue_id: The GitHub issue or PR number (positive integer).
+        body: Markdown comment text.
+
+    Returns:
+        The draft file location, or an error message.
+    """
+    if not body.strip():
+        return "Error: body is empty."
+    if len(body) > MAX_COMMENT_CHARS:
+        return f"Error: body exceeds {MAX_COMMENT_CHARS} characters."
+    out = _write_unique(OUTPUT_DIR / "comments", f"issue_{issue_id}", ".md", body)
+    return f"Draft comment for issue #{issue_id} saved to {out} (not posted)."
+
+
+WRITE_TOOLS = [propose_patch, draft_github_comment]
+TOOLS = READ_TOOLS + WRITE_TOOLS
