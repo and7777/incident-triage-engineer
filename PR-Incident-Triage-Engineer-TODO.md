@@ -24,19 +24,21 @@ Phased TODO across the full Agent Development Lifecycle (**Build → Test → De
 ## Phase 1: Core Agent — Build (`create_agent` + Python Fundamentals)
 *Goal: A working single-loop triage agent with typed tools, structured output, and multi-turn memory.*
 
-- [ ] **Define Pydantic output schemas (`schemas.py`):**
-  - [ ] `TriageReport(BaseModel)` with `severity: Literal["P0", "P1", "P2", "P3"]`, `root_cause: str`, `affected_files: list[str]`, `evidence_snippets: list[str]`, `proposed_fix: str`, `confidence: float` (`Field(ge=0.0, le=1.0)`)
-- [ ] **Build read-only investigation `@tool`s (`tools.py`):**
-  - [ ] `list_repo_files(subdir: str = ".") -> str` (with clear docstring + type hints)
-  - [ ] `search_code(query: str, max_results: int = 10) -> str` (using `args_schema` Pydantic model with `ge=1, le=50`)
-  - [ ] `read_file_lines(path: str, start_line: int, end_line: int) -> str` (bounded line window to prevent context bloat!)
-  - [ ] `run_pytest(test_path: str = "") -> str` (returns truncated test output)
-- [ ] **Build write/action `@tool`s (gated later by middleware):**
-  - [ ] `propose_patch(path: str, diff: str) -> str` (writes a patch file or applies to a scratch branch)
-  - [ ] `draft_github_comment(issue_id: int, body: str) -> str`
-- [ ] **Assemble v1 agent (`agent.py`):**
-  - [ ] Wire `create_agent(model=..., tools=..., system_prompt=..., response_format=TriageReport, checkpointer=InMemorySaver())`
-  - [ ] Add a CLI entrypoint (`python -m triage_agent.cli`) that accepts `--thread-id` and supports multi-turn follow-up questions on the same incident
+- [x] **Define Pydantic output schemas (`schemas.py`):**
+  - [x] `TriageReport(BaseModel)` with `evidence_snippets: list[str]`, `affected_files: list[str]`, `root_cause: str`, `verdict: Literal["bug", "no_bug", "unclear"]`, `confidence: float` (`Field(ge=0.0, le=1.0)`), `severity: Literal["P0", "P1", "P2", "P3"]`, `proposed_fix: str`
+  - [x] Field order is deliberate (evidence → reasoning → conclusion → consequences) because structured output is generated in schema order
+  - [x] `model_validator` rejects inconsistent combinations (e.g. `bug` without `affected_files`, `unclear` with confidence > 0.5)
+- [x] **Build read-only investigation `@tool`s (`tools.py`):**
+  - [x] `list_repo_files(subdir: str = ".") -> str` (with clear docstring + type hints)
+  - [x] `search_code(query: str, max_results: int = 10) -> str` (using `args_schema` Pydantic model with `ge=1, le=50`)
+  - [x] `read_file_lines(path: str, start_line: int, end_line: int) -> str` (bounded line window to prevent context bloat!)
+  - [x] `run_pytest(test_path: str = "") -> str` (returns truncated test output)
+- [x] **Build write/action `@tool`s (gated later by middleware):**
+  - [x] `propose_patch(path: str, diff: str) -> str` (writes a patch file or applies to a scratch branch)
+  - [x] `draft_github_comment(issue_id: int, body: str) -> str`
+- [x] **Assemble v1 agent (`agent.py`):**
+  - [x] Wire `create_agent(model=..., tools=..., system_prompt=..., response_format=TriageReport, checkpointer=InMemorySaver())`
+  - [x] Add a CLI entrypoint (`python -m triage_agent.cli`) that accepts `--thread-id` and supports multi-turn follow-up questions on the same incident
 - [ ] **Verify in LangSmith:** Run 2–3 manual bug reports and inspect the trace tree (tool calls, latency, token counts)
 
 ---
